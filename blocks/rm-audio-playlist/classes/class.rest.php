@@ -46,10 +46,14 @@ final class Rest {
 				'callback'            => array( self::class, 'rest_set_downloadable_all' ),
 				'permission_callback' => array( self::class, 'rest_can_edit_playlist' ),
 				'args'                => array(
-					'id' => array(
+					'id'           => array(
 						'validate_callback' => static function ( $value ): bool {
 							return is_numeric( $value ) && (int) $value > 0;
 						},
+					),
+					'downloadable' => array(
+						'type'     => 'boolean',
+						'required' => true,
 					),
 				),
 			)
@@ -89,6 +93,13 @@ final class Rest {
 				array( 'status' => 500 )
 			);
 		}
+		if ( ! empty( $result['errors'] ) ) {
+			return new \WP_Error(
+				'rm_pl_clear_incomplete',
+				__( 'Track removal was incomplete.', 'rm-audio-playlist' ) . "\n\n" . implode( "\n", $result['errors'] ),
+				array( 'status' => 500 ) + $result
+			);
+		}
 		return new \WP_REST_Response( $result, 200 );
 	}
 
@@ -103,17 +114,11 @@ final class Rest {
 			return $error;
 		}
 
-		$params = $request->get_json_params();
-		if ( ! is_array( $params ) || ! array_key_exists( 'downloadable', $params ) ) {
-			return new \WP_Error(
-				'rm_pl_invalid_request',
-				__( 'Missing downloadable flag.', 'rm-audio-playlist' ),
-				array( 'status' => 400 )
-			);
-		}
-
-		$downloadable = (bool) $params['downloadable'];
+		$downloadable = $request->get_param( 'downloadable' );
 		$result       = apply_filters( 'rm_audio_playlist_set_downloadable_all', null, $post_id, $downloadable );
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
 		if ( ! is_array( $result ) ) {
 			return new \WP_Error(
 				'rm_pl_downloadable_unavailable',

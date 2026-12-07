@@ -72,7 +72,7 @@ final class Admin_Acf_Ui {
 			<p class="description rm-pl-toolbar-col__desc">
 				<?php
 				esc_html_e(
-					'Permanently deletes MP3 files stored for this playlist (under this playlist’s upload folder), then clears all track rows so you can upload new files. Playlist title and artwork are not changed. Files chosen from elsewhere in the Media Library are skipped, not deleted.',
+					'Removes track rows and permanently deletes eligible MP3s attached to this playlist and stored in its upload folder. Other Media Library files and playlist artwork are kept. If an attachment cannot be deleted, its track row stays. If only the file remains, the row is removed and a message identifies the file for manual cleanup.',
 					'rm-audio-playlist'
 				);
 				?>
@@ -168,7 +168,7 @@ final class Admin_Acf_Ui {
 			}
 		}
 		$localize['confirmClear'] = __(
-			'Permanently delete all MP3 files stored for this playlist and clear every track row? This cannot be undone. Playlist artwork is kept.',
+			'Remove all tracks and permanently delete eligible MP3s attached to this playlist? A deleted file will also be unavailable anywhere else it is used.',
 			'rm-audio-playlist'
 		);
 		$localize['clearing']          = __( 'Removing tracks…', 'rm-audio-playlist' );

@@ -33,7 +33,7 @@ final class Track_Upload {
 		return $errors;
 	}
 
-	private static function is_mp3( string $path ): bool {
+	public static function is_mp3( string $path ): bool {
 		// Keep parser diagnostics out of the media upload response.
 		ob_start();
 		set_error_handler(

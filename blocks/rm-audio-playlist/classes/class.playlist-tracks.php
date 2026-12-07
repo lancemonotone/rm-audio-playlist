@@ -54,7 +54,7 @@ final class Playlist_Tracks {
 	}
 
 	/**
-	 * Delete playlist-scoped MP3 attachments and empty the tracks repeater.
+	 * Remove track rows and delete eligible MP3 attachments.
 	 *
 	 * @return array{deleted: int[], skipped: int[], errors: string[]}
 	 */
@@ -68,39 +68,63 @@ final class Playlist_Tracks {
 			$rows = array();
 		}
 
-		$file_ids = array();
+		$remaining = array();
+		$failed    = array();
 		foreach ( $rows as $row ) {
-			if ( ! is_array( $row ) ) {
-				continue;
-			}
 			$file_id = self::attachment_id_from_repeater_file_value( $row[ Constants::FILE_KEY ] ?? null );
-			if ( $file_id > 0 ) {
-				$file_ids[ $file_id ] = true;
-			}
-		}
-
-		foreach ( array_keys( $file_ids ) as $file_id ) {
-			if ( ! self::attachment_is_in_playlist_upload_dir( $file_id, $post_id ) ) {
-				$skipped[] = $file_id;
+			if ( isset( $failed[ $file_id ] ) ) {
+				$remaining[] = $row;
 				continue;
 			}
-			$ok = wp_delete_attachment( $file_id, true );
-			if ( $ok ) {
-				$deleted[] = $file_id;
-			} else {
-				$errors[] = sprintf(
-					/* translators: %d: attachment ID */
-					__( 'Could not delete attachment %d.', 'rm-audio-playlist' ),
-					$file_id
-				);
+			if ( $file_id <= 0 || isset( $deleted[ $file_id ] ) || isset( $skipped[ $file_id ] ) ) {
+				continue;
 			}
+
+			$path = self::playlist_attachment_path( $file_id, $post_id );
+			if ( null === $path ) {
+				$skipped[ $file_id ] = $file_id;
+				continue;
+			}
+
+			if ( ! current_user_can( 'delete_post', $file_id ) ) {
+				/* translators: %d: attachment ID. */
+				$message = __( 'You do not have permission to delete attachment %d.', 'rm-audio-playlist' );
+			} elseif ( ! Track_Upload::is_mp3( $path ) ) {
+				$skipped[ $file_id ] = $file_id;
+				continue;
+			} else {
+				wp_delete_attachment( $file_id, true );
+				if ( ! get_post( $file_id ) ) {
+					$deleted[ $file_id ] = $file_id;
+					clearstatcache( true, $path );
+					if ( file_exists( $path ) ) {
+						$errors[] = sprintf(
+							/* translators: %s: filename in the playlist upload folder. */
+							__( 'Remove %s from the playlist upload folder manually. WordPress deleted its attachment record but left the file.', 'rm-audio-playlist' ),
+							wp_basename( $path )
+						);
+					}
+					continue;
+				}
+				/* translators: %d: attachment ID. */
+				$message = __( 'Could not delete attachment %d.', 'rm-audio-playlist' );
+			}
+
+			$failed[ $file_id ] = true;
+			$remaining[]      = $row;
+			$errors[]         = sprintf( $message, $file_id );
 		}
 
-		update_field( Constants::REPEATER, array(), $post_id );
+		if ( $remaining !== $rows ) {
+			update_field( Constants::REPEATER, $remaining, $post_id );
+			if ( $remaining !== ( get_field( Constants::REPEATER, $post_id ) ?: array() ) ) {
+				$errors[] = __( 'Could not save the remaining tracks. Check the playlist before retrying.', 'rm-audio-playlist' );
+			}
+		}
 
 		return array(
-			'deleted' => $deleted,
-			'skipped' => $skipped,
+			'deleted' => array_values( $deleted ),
+			'skipped' => array_values( $skipped ),
 			'errors'  => $errors,
 		);
 	}
@@ -108,9 +132,9 @@ final class Playlist_Tracks {
 	/**
 	 * Set Allow download on every track row that has an MP3.
 	 *
-	 * @return array{updated: int, downloadable: bool}
+	 * @return array{updated: int, downloadable: bool}|\WP_Error
 	 */
-	public static function set_downloadable_all( int $post_id, bool $downloadable ): array {
+	public static function set_downloadable_all( int $post_id, bool $downloadable ) {
 		$rows = get_field( Constants::REPEATER, $post_id );
 		if ( ! is_array( $rows ) ) {
 			$rows = array();
@@ -118,6 +142,8 @@ final class Playlist_Tracks {
 
 		$value   = $downloadable ? 1 : 0;
 		$updated = 0;
+		$failed  = false;
+		$offset  = (int) acf_get_setting( 'row_index_offset' );
 
 		foreach ( $rows as $index => $row ) {
 			if ( ! is_array( $row ) ) {
@@ -127,12 +153,25 @@ final class Playlist_Tracks {
 			if ( $file_id <= 0 ) {
 				continue;
 			}
-			$rows[ $index ][ Constants::DOWNLOADABLE_KEY ] = $value;
 			++$updated;
+			if ( $downloadable === (bool) ( $row[ Constants::DOWNLOADABLE_KEY ] ?? false ) ) {
+				continue;
+			}
+			$selector = array( Constants::REPEATER, $index + $offset, Constants::DOWNLOADABLE_KEY );
+			if ( ! update_sub_field( $selector, $value, $post_id ) ) {
+				$failed = true;
+			}
 		}
 
 		if ( $updated > 0 ) {
-			update_field( Constants::REPEATER, $rows, $post_id );
+			acf_flush_value_cache( $post_id, Constants::REPEATER );
+		}
+		if ( $failed ) {
+			return new \WP_Error(
+				'rm_pl_downloadable_save_failed',
+				__( 'Could not save all download settings. Check the playlist before retrying.', 'rm-audio-playlist' ),
+				array( 'status' => 500 )
+			);
 		}
 
 		return array(
@@ -181,24 +220,44 @@ final class Playlist_Tracks {
 		return 'mixed';
 	}
 
-	/**
-	 * True when the attachment file lives under uploads/rm-audio-playlist/{playlist ID}/.
-	 */
-	private static function attachment_is_in_playlist_upload_dir( int $file_id, int $playlist_id ): bool {
-		$path = get_attached_file( $file_id );
-		if ( ! is_string( $path ) || '' === $path ) {
-			return false;
+	private static function playlist_attachment_path( int $file_id, int $playlist_id ): ?string {
+		$attachment = get_post( $file_id );
+		if ( ! $attachment || 'attachment' !== $attachment->post_type
+			|| $playlist_id !== (int) $attachment->post_parent || 'audio/mpeg' !== $attachment->post_mime_type ) {
+			return null;
 		}
-		$uploads = wp_upload_dir();
+
+		$path = get_attached_file( $file_id, true );
+		if ( ! is_string( $path ) || $path !== get_attached_file( $file_id )
+			|| 'mp3' !== strtolower( pathinfo( $path, PATHINFO_EXTENSION ) ) || ! is_file( $path ) || is_link( $path ) ) {
+			return null;
+		}
+
+		// Core can also delete files listed in image attachment metadata.
+		$metadata = wp_get_attachment_metadata( $file_id );
+		foreach ( array( 'thumb', 'sizes', 'original_image', 'source_image', 'animated_video', 'animated_video_poster' ) as $key ) {
+			if ( ! empty( $metadata[ $key ] ) ) {
+				return null;
+			}
+		}
+		if ( get_post_meta( $file_id, '_wp_attachment_backup_sizes', true ) ) {
+			return null;
+		}
+
+		$uploads = wp_get_upload_dir();
 		if ( ! empty( $uploads['error'] ) ) {
-			return false;
+			return null;
 		}
-		$prefix = trailingslashit( wp_normalize_path( $uploads['basedir'] ) )
-			. Upload_Dir::SUBDIR
-			. '/'
-			. (string) $playlist_id
-			. '/';
-		return str_starts_with( wp_normalize_path( $path ), $prefix );
+		$base    = realpath( $uploads['basedir'] );
+		$file    = realpath( $path );
+		$subdir  = '/' . Upload_Dir::SUBDIR . '/' . $playlist_id;
+		if ( ! $base || ! $file
+			|| dirname( wp_normalize_path( $path ) ) !== untrailingslashit( wp_normalize_path( $uploads['basedir'] ) ) . $subdir
+			|| dirname( wp_normalize_path( $file ) ) !== untrailingslashit( wp_normalize_path( $base ) ) . $subdir ) {
+			return null;
+		}
+
+		return $path;
 	}
 
 	/**

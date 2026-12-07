@@ -88,6 +88,10 @@
 							? cfg.clearFailed
 							: "Could not remove tracks.",
 					);
+					if (result.body && result.body.code === "rm_pl_clear_incomplete") {
+						window.location.reload();
+						return;
+					}
 					btn.disabled = false;
 					if (dlToggle) {
 						dlToggle.disabled = false;

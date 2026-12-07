@@ -50,7 +50,7 @@ No npm install is required for the public player. Admin CSS/JS use a PHP minify 
    - **MP3 file** (required; MP3 only)
    - **Track title** (optional; empty titles are filled on save from ID3 tags when available, else filename)
    - **Allow download** (optional)
-5. Use the toolbar to **Remove all MP3s** (clears playlist-scoped files + rows) or **Allow download all**
+5. Use the toolbar to **Remove all MP3s** or **Allow download all**
 6. Publish
 
 New uploads from this screen are stored under:
@@ -59,7 +59,7 @@ New uploads from this screen are stored under:
 wp-content/uploads/rm-audio-playlist/{playlist post ID}/
 ```
 
-Uploads from other screens are unchanged. Clear-tracks only deletes files that live in that playlist folder (Media Library files from elsewhere are skipped).
+Clearing tracks removes their rows and permanently deletes eligible MP3s attached to the playlist and stored in its upload directory. Other Media Library items are kept. Rows stay in the playlist if the attachment record could not be deleted. If only the file remains, the editor removes the rows and reports the file for manual cleanup. Deleting an MP3 also removes it from wherever else that attachment is used.
 
 ---
 
@@ -164,7 +164,7 @@ Permission: user can `edit_post` the playlist.
 
 | Method | Route | Purpose |
 |--------|--------|---------|
-| POST | `/playlists/{id}/clear-tracks` | Delete playlist-folder MP3s and empty the tracks repeater |
+| POST | `/playlists/{id}/clear-tracks` | Remove track rows and delete eligible playlist MP3s |
 | POST | `/playlists/{id}/set-downloadable-all` | Body `{ "downloadable": true\|false }` |
 
 ---
