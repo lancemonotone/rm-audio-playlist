@@ -58,7 +58,7 @@
 			"label": "Tracks",
 			"name": "rm_pl_tracks",
 			"type": "repeater",
-			"instructions": "Add files in play order. New MP3 uploads from this playlist screen are stored under wp-content/uploads/rm-audio-playlist/{playlist ID}/ (no dated folders). Uploads from other screens are unchanged. Only MP3 files are allowed (plugin whitelist).",
+			"instructions": "Add tracks in play order. New uploads must contain MP3 audio and meet the site's upload settings. Files uploaded here are stored under wp-content/uploads/rm-audio-playlist/{playlist ID}/.",
 			"required": 0,
 			"layout": "row",
 			"button_label": "Add track",
