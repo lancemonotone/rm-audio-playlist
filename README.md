@@ -216,7 +216,8 @@ git push -u origin HEAD
 ## Compatibility notes
 
 - **ACF required** for fields and the block. Without ACF, admins with `activate_plugins` see a notice.
-- **MP3 only** for track files (mime filters help hosts that mis-detect type).
+- New track uploads through the playlist media modal must contain MP3 audio and pass WordPress upload policy.
+- If WordPress rejects a valid MP3 because PHP Fileinfo misidentifies it, ask your host to update the PHP environment.
 - Upload routing only applies when the request is clearly a playlist asset upload for a playlist CPT the user can edit.
 - Block CSS may inherit site `--accent`; otherwise the player uses built-in teal fallbacks (including dark `prefers-color-scheme`).
 

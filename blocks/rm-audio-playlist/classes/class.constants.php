@@ -28,6 +28,8 @@ final class Constants {
 	public const DOWNLOADABLE_KEY = 'rm_pl_downloadable';
 	public const ARTWORK_KEY      = 'rm_pl_artwork';
 
+	public const TRACK_FILE_FIELD_KEY = 'field_rm_pl_file';
+
 	/** ACF message fields: UI only (rendered via acf/render_field). */
 	public const CLEAR_TRACKS_DESC_FIELD_KEY   = 'field_rm_pl_clear_tracks_desc';
 	public const CLEAR_TRACKS_ACTION_FIELD_KEY = 'field_rm_pl_clear_tracks_action';
