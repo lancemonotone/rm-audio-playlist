@@ -11,9 +11,10 @@ From the plugin directory, run the script with the path to that install.
 
 ```sh
 php tests/upload-validation.php /path/to/disposable/wordpress
+php tests/playlist-admin.php /path/to/disposable/wordpress
 ```
 
-The script reports playlist validation through ACF separately from WordPress core's file-type check. It also checks upload routing and creates and deletes a test user and draft playlist. The unreadable-file check requires POSIX permissions and skips if the process can still read the file.
+The upload script reports playlist validation through ACF separately from WordPress core's file-type check and checks upload routing. The admin script exercises the REST routes with synthetic attachments and checks permissions, partial deletion, and failed saves. Both use disposable records. The unreadable-file check requires POSIX permissions and skips if the process can still read the file.
 
 For the four-run Windows matrix, set `$site` to the disposable install's WordPress directory. Start its database first. These commands use Local's PHP executables and load the extensions explicitly.
 
