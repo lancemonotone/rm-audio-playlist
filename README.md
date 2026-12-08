@@ -233,12 +233,10 @@ git push -u origin HEAD
 
 ## License
 
-See repository license file if present; otherwise treat as proprietary unless the author states otherwise.
+RM Audio Playlist is licensed under the GNU General Public License version 2 or later (GPL-2.0-or-later). See [LICENSE](LICENSE).
 
 ---
 
 ## Support / live example
 
 Demo: [rusmiller.com/music](https://rusmiller.com/music/)
-
-<!-- Add a player screenshot here from docs/images/playlist-player.png when available. -->
