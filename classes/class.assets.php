@@ -79,6 +79,9 @@ final class Assets {
 
 	private bool $plugin_front_enqueued = false;
 
+	/** @var array<string, int|false> */
+	private array $bundle_versions = array();
+
 	/**
 	 * @var list<string>|null
 	 */
@@ -151,9 +154,6 @@ final class Assets {
 			return;
 		}
 		$assets_root = $this->plugin_assets_root();
-		if ( ! $this->context_has_assets( $assets_root, self::CONTEXT_FRONT ) ) {
-			return;
-		}
 		$this->enqueue_bundle( $assets_root, self::CONTEXT_FRONT, $this->config->textdomain() . self::HANDLE_SUFFIX_FRONT );
 		$this->plugin_front_enqueued = true;
 	}
@@ -163,9 +163,6 @@ final class Assets {
 	 */
 	public function enqueue_plugin_admin(): void {
 		$assets_root = $this->plugin_assets_root();
-		if ( ! $this->context_has_assets( $assets_root, self::CONTEXT_ADMIN ) ) {
-			return;
-		}
 		$handle = $this->config->textdomain() . self::HANDLE_SUFFIX_ADMIN;
 		if ( isset( $this->admin_enqueued[ $handle ] ) ) {
 			return;
@@ -192,9 +189,6 @@ final class Assets {
 		}
 
 		$assets_root = $this->block_assets_root( $block_folder );
-		if ( ! $this->context_has_assets( $assets_root, self::CONTEXT_ADMIN ) ) {
-			return;
-		}
 
 		$this->enqueue_bundle( $assets_root, self::CONTEXT_ADMIN, $handle );
 		$this->admin_enqueued[ $handle ] = true;
@@ -204,39 +198,16 @@ final class Assets {
 	 * Enqueue front or admin CSS/JS for one assets root (plugin or block).
 	 */
 	private function enqueue_bundle( string $assets_root, string $context, string $handle ): void {
-		if ( $this->debug ) {
-			foreach ( self::KINDS as $kind => $meta ) {
-				$dir = $this->src_kind_dir( $assets_root, $context, $kind );
-				$this->enqueue_manifest( $dir, $this->url_for_path( $dir ), $handle, $meta['is_style'] );
-			}
-			return;
-		}
-
 		foreach ( self::KINDS as $kind => $meta ) {
-			$path = $this->build_bundle_path( $assets_root, $context, $kind );
-			$this->enqueue_built_file( $path, $this->url_for_path( $path ), $handle, $meta['is_style'] );
-		}
-	}
-
-	/**
-	 * True when src or built files exist for a context.
-	 */
-	private function context_has_assets( string $assets_root, string $context ): bool {
-		foreach ( array_keys( self::KINDS ) as $kind ) {
-			if ( $this->directory_has_asset_sources( $this->src_kind_dir( $assets_root, $context, $kind ) ) ) {
-				return true;
+			if ( ! $this->register_asset( $assets_root, $context, $kind, $handle ) ) {
+				continue;
+			}
+			if ( $meta['is_style'] ) {
+				wp_enqueue_style( $handle );
+			} else {
+				wp_enqueue_script( $handle );
 			}
 		}
-		foreach ( array_keys( self::KINDS ) as $kind ) {
-			if ( is_file( $this->build_bundle_path( $assets_root, $context, $kind ) ) ) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private function directory_has_asset_sources( string $directory ): bool {
-		return array() !== $this->manifest_queue( $directory );
 	}
 
 	/**
@@ -248,50 +219,42 @@ final class Assets {
 		$assets_root   = $this->block_assets_root( $block_folder );
 		$out           = array();
 
-		if ( $this->debug ) {
-			foreach ( self::KINDS as $kind => $meta ) {
-				$dir    = $this->src_kind_dir( $assets_root, self::CONTEXT_FRONT, $kind );
-				$handle = $meta['is_style'] ? $style_handle : $script_handle;
-				if ( $this->register_manifest( $dir, $this->url_for_path( $dir ), $handle, $meta['is_style'] ) ) {
-					$out[ $meta['is_style'] ? 'style' : 'script' ] = $handle;
-				}
-			}
-			return array() === $out ? null : $out;
-		}
-
 		foreach ( self::KINDS as $kind => $meta ) {
-			$path = $this->build_bundle_path( $assets_root, self::CONTEXT_FRONT, $kind );
-			if ( ! is_file( $path ) ) {
-				continue;
-			}
-			$ver    = filemtime( $path );
 			$handle = $meta['is_style'] ? $style_handle : $script_handle;
-			$url    = $this->url_for_path( $path );
-			$ver_s  = false !== $ver ? (string) $ver : null;
-			if ( $meta['is_style'] ) {
-				wp_register_style( $handle, $url, array(), $ver_s );
-				$out['style'] = $handle;
-			} else {
-				wp_register_script( $handle, $url, array(), $ver_s, true );
-				$out['script'] = $handle;
+			if ( $this->register_asset( $assets_root, self::CONTEXT_FRONT, $kind, $handle ) ) {
+				$out[ $meta['is_style'] ? 'style' : 'script' ] = $handle;
 			}
 		}
 
 		return array() === $out ? null : $out;
 	}
 
-	/**
-	 * assets/src/{contexts}/{kinds} → assets/build/{contexts}/{kinds}.
-	 */
+	private function register_asset( string $assets_root, string $context, string $kind, string $handle ): bool {
+		$dir      = $this->src_kind_dir( $assets_root, $context, $kind );
+		$is_style = self::KINDS[ $kind ]['is_style'];
+		$path     = $this->build_bundle_path( $assets_root, $context, $kind );
+		$version  = $this->debug ? false : $this->bundle_version( $dir, $path, $is_style );
+		if ( false === $version ) {
+			return $this->register_manifest( $dir, $this->url_for_path( $dir ), $handle, $is_style );
+		}
+
+		$url = $this->url_for_path( $path );
+		if ( $is_style ) {
+			wp_register_style( $handle, $url, array(), (string) $version );
+		} else {
+			wp_register_script( $handle, $url, array(), (string) $version, true );
+		}
+		return true;
+	}
+
 	private function build_asset_root( string $assets_root ): void {
-		$src = $assets_root . '/' . self::DIR_SRC;
-		if ( ! is_dir( $src ) ) {
+		if ( ! is_dir( $assets_root . '/' . self::DIR_SRC ) ) {
 			return;
 		}
 
 		foreach ( self::CONTEXTS as $context ) {
 			foreach ( self::KINDS as $kind => $meta ) {
-				$this->build_bundle_from_dir(
+				$this->bundle_version(
 					$this->src_kind_dir( $assets_root, $context, $kind ),
 					$this->build_bundle_path( $assets_root, $context, $kind ),
 					$meta['is_style']
@@ -300,125 +263,93 @@ final class Assets {
 		}
 	}
 
-	/**
-	 * @param string $source_dir Absolute directory with index.php manifest.
-	 * @param string $build_file Absolute output path.
-	 * @param bool   $is_css     True for CSS minify.
-	 */
-	private function build_bundle_from_dir( string $source_dir, string $build_file, bool $is_css ): void {
+	/** @return int|false Bundle mtime, or false to use the source files. */
+	private function bundle_version( string $source_dir, string $build_file, bool $is_style ) {
+		if ( ! isset( $this->bundle_versions[ $build_file ] ) ) {
+			$this->bundle_versions[ $build_file ] = $this->build_bundle_from_dir( $source_dir, $build_file, $is_style );
+		}
+		return $this->bundle_versions[ $build_file ];
+	}
+
+	/** @return int|false Bundle mtime, or false if the bundle is unavailable or stale. */
+	private function build_bundle_from_dir( string $source_dir, string $build_file, bool $is_style ) {
 		$files = array_column( $this->manifest_queue( $source_dir ), 'full' );
 		if ( array() === $files ) {
-			return;
+			return false;
 		}
 
-		$sources_for_rebuild = array_values(
-			array_unique(
-				array_merge( $files, array( $source_dir . '/' . self::MANIFEST ) )
-			)
-		);
-
-		if ( ! $this->needs_rebuild( $build_file, $sources_for_rebuild ) ) {
-			return;
+		$build_time = false;
+		if ( is_file( $build_file ) && is_readable( $build_file ) && @filesize( $build_file ) > 0 ) {
+			$build_time = @filemtime( $build_file );
 		}
-
-		$raw = $this->concatenate_files( $files );
-		$out = $is_css ? $this->minify_css( $raw ) : $this->minify_js( $raw );
-		wp_mkdir_p( dirname( $build_file ) );
-		file_put_contents( $build_file, $out ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
-	}
-
-	/**
-	 * @param list<string> $source_files
-	 */
-	private function needs_rebuild( string $build_file, array $source_files ): bool {
-		if ( ! is_file( $build_file ) ) {
-			return true;
-		}
-
-		$build_time = filemtime( $build_file );
-		if ( false === $build_time ) {
-			return true;
-		}
-
-		foreach ( $source_files as $source_file ) {
-			$m = filemtime( $source_file );
-			if ( false !== $m && $m > $build_time ) {
-				return true;
+		if ( false !== $build_time ) {
+			foreach ( array_merge( $files, array( $source_dir . '/' . self::MANIFEST ) ) as $source_file ) {
+				$mtime = @filemtime( $source_file );
+				if ( false === $mtime || $mtime > $build_time ) {
+					$build_time = false;
+					break;
+				}
 			}
 		}
+		if ( false !== $build_time ) {
+			return $build_time;
+		}
 
-		return false;
-	}
-
-	/**
-	 * @param list<string> $files
-	 */
-	private function concatenate_files( array $files ): string {
-		$content = '';
+		$parts = array();
 		foreach ( $files as $file ) {
-			$file_content = file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
-			if ( false === $file_content ) {
-				continue;
+			$part = @file_get_contents( $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents
+			if ( false === $part ) {
+				return false;
 			}
-			$content .= $file_content . "\n";
-		}
-		return $content;
-	}
-
-	private function minify_css( string $css ): string {
-		$css = (string) preg_replace( '!/\*[^*]*\*+([^/][^*]*\*+)*/!', '', $css );
-		$css = str_replace( ': ', ':', $css );
-		$css = str_replace( array( "\r\n", "\r", "\n", "\t" ), ' ', $css );
-		$css = (string) preg_replace( '/\s+/', ' ', $css );
-		$css = str_replace( ', ', ',', $css );
-		$css = str_replace( ' {', '{', $css );
-		$css = str_replace( '{ ', '{', $css );
-		$css = str_replace( ' }', '}', $css );
-		$css = str_replace( '} ', '}', $css );
-		$css = str_replace( ';}', '}', $css );
-		return trim( $css );
-	}
-
-	private function minify_js( string $js ): string {
-		$js = (string) preg_replace( '!/\*[^*]*\*+([^/][^*]*\*+)*/!', '', $js );
-		$js = (string) preg_replace( '/\/\/.*\r?\n/', '', $js );
-
-		/** @var array<string, string> $template_literals */
-		$template_literals   = array();
-		$placeholder_counter = 0;
-		$js                  = (string) preg_replace_callback(
-			'/\$\{[^}]+\}/',
-			static function ( array $matches ) use ( &$template_literals, &$placeholder_counter ): string {
-				$placeholder                       = '__TEMPLATE_LITERAL_' . $placeholder_counter . '__';
-				$template_literals[ $placeholder ] = $matches[0];
-				++$placeholder_counter;
-				return $placeholder;
-			},
-			$js
-		);
-
-		$js = (string) preg_replace( '/\s+/', ' ', $js );
-		$js = str_replace( ': ', ':', $js );
-		$js = str_replace( ', ', ',', $js );
-		$js = str_replace( '{ ', '{', $js );
-		$js = str_replace( ' {', '{', $js );
-		$js = str_replace( '} ', '}', $js );
-		$js = str_replace( ' }', '}', $js );
-		$js = str_replace( '; ', ';', $js );
-		$js = str_replace( ' ;', ';', $js );
-
-		foreach ( $template_literals as $placeholder => $original ) {
-			$js = str_replace( $placeholder, (string) $original, $js );
+			$parts[] = $part;
 		}
 
-		return trim( $js );
+		// Keep newlines and separate scripts so adjacent files cannot form one expression.
+		$content = implode( $is_style ? "\n" : "\n;\n", $parts ) . "\n";
+		if ( ! $this->replace_bundle( $build_file, $content ) ) {
+			return false;
+		}
+
+		clearstatcache( true, $build_file );
+		return @filemtime( $build_file );
+	}
+
+	private function replace_bundle( string $path, string $content ): bool {
+		$directory = dirname( $path );
+		if ( ! wp_mkdir_p( $directory ) ) {
+			return false;
+		}
+
+		$tmp = @tempnam( $directory, '.rm-assets-' );
+		if ( false === $tmp ) {
+			return false;
+		}
+
+		// tempnam() can fall back to a different directory, where rename may copy the file.
+		try {
+			return realpath( dirname( $tmp ) ) === realpath( $directory )
+				&& strlen( $content ) === @file_put_contents( $tmp, $content ) // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+				&& @chmod( $tmp, 0644 )
+				&& @rename( $tmp, $path );
+		} finally {
+			if ( is_file( $tmp ) ) {
+				@unlink( $tmp );
+			}
+		}
 	}
 
 	/**
 	 * Register chained handles from a manifest; final handle is $final_handle.
 	 */
 	private function register_manifest( string $directory, string $directory_url, string $final_handle, bool $is_style ): bool {
-		$queue = $this->manifest_queue( $directory );
+		$queue = array_values(
+			array_filter(
+				$this->manifest_queue( $directory ),
+				static function ( array $item ): bool {
+					return is_file( $item['full'] );
+				}
+			)
+		);
 		$total = count( $queue );
 		if ( 0 === $total ) {
 			return false;
@@ -427,7 +358,7 @@ final class Assets {
 		$deps = array();
 		foreach ( $queue as $i => $item ) {
 			$handle  = ( $i === $total - 1 ) ? $final_handle : $final_handle . '-part-' . (string) $i;
-			$version = filemtime( $item['full'] );
+			$version = @filemtime( $item['full'] );
 			$ver     = false !== $version ? (string) $version : null;
 			$url     = $directory_url . '/' . $item['relative'];
 			if ( $is_style ) {
@@ -440,30 +371,6 @@ final class Assets {
 		return true;
 	}
 
-	private function enqueue_manifest( string $directory, string $directory_url, string $final_handle, bool $is_style ): void {
-		if ( ! $this->register_manifest( $directory, $directory_url, $final_handle, $is_style ) ) {
-			return;
-		}
-		if ( $is_style ) {
-			wp_enqueue_style( $final_handle );
-		} else {
-			wp_enqueue_script( $final_handle );
-		}
-	}
-
-	private function enqueue_built_file( string $path, string $url, string $handle, bool $is_style ): void {
-		if ( ! is_file( $path ) ) {
-			return;
-		}
-		$version = filemtime( $path );
-		$ver     = false !== $version ? (string) $version : null;
-		if ( $is_style ) {
-			wp_enqueue_style( $handle, $url, array(), $ver );
-		} else {
-			wp_enqueue_script( $handle, $url, array(), $ver, true );
-		}
-	}
-
 	/**
 	 * @return list<array{relative: string, full: string}>
 	 */
@@ -473,7 +380,7 @@ final class Assets {
 			return array();
 		}
 
-		$config = include $config_file;
+		$config = @include $config_file;
 		if ( ! is_array( $config ) ) {
 			return array();
 		}
@@ -485,9 +392,6 @@ final class Assets {
 			}
 			$relative_path = str_replace( '\\', '/', $relative_path );
 			$full_path     = $directory . '/' . $relative_path;
-			if ( ! is_file( $full_path ) ) {
-				continue;
-			}
 			$queue[] = array(
 				'relative' => $relative_path,
 				'full'     => $full_path,
@@ -509,11 +413,11 @@ final class Assets {
 	}
 
 	/**
-	 * Built bundle path: build/{context}/{kind}/{context}.min.{ext}.
+	 * Built bundle path: build/{context}/{kind}/{context}.bundle.{ext}.
 	 */
 	private function build_bundle_path( string $assets_root, string $context, string $kind ): string {
 		$ext = self::KINDS[ $kind ]['ext'];
-		return $assets_root . '/' . self::DIR_BUILD . '/' . $context . '/' . $kind . '/' . $context . '.min.' . $ext;
+		return $assets_root . '/' . self::DIR_BUILD . '/' . $context . '/' . $kind . '/' . $context . '.bundle.' . $ext;
 	}
 
 	/**
