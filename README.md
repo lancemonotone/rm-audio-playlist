@@ -2,9 +2,16 @@
 
 WordPress plugin for managing MP3 playlists in the admin and embedding a vanilla JS player via an ACF block.
 
-**Version:** 1.4.0  
-**Requires:** WordPress 6.0+, PHP 7.4+, [Advanced Custom Fields](https://www.advancedcustomfields.com/) (Pro recommended for the block editor block)  
+**Version:** 1.4.0
+
+**Requires:** WordPress 6.0+, PHP 7.4+, [Advanced Custom Fields Pro](https://www.advancedcustomfields.com/pro/) for the playlist track repeater and editor block
+
 **Repo:** https://github.com/lancemonotone/rm-audio-playlist
+
+**[Live demo](https://rusmiller.com/music/)**
+
+![RM Audio Playlist player with waveform visualization,
+playback controls, and track queue](docs/images/playlist-player.png)
 
 ---
 
@@ -24,7 +31,7 @@ There is **no shortcode**. Embedding is block-only.
 
 1. Copy this folder to `wp-content/plugins/rm-audio-playlist/`  
    (or clone into that path)
-2. Activate **Advanced Custom Fields** (Pro if you use the block)
+2. Install and activate **Advanced Custom Fields Pro**
 3. Activate **RM Audio Playlist**
 4. On activation the plugin registers the CPT, creates `uploads/rm-audio-playlist/`, and flushes rewrite rules
 
@@ -35,9 +42,9 @@ cd wp-content/plugins
 git clone https://github.com/lancemonotone/rm-audio-playlist.git rm-audio-playlist
 ```
 
-Then activate in **Plugins**.
+Then activate ACF Pro and RM Audio Playlist in **Plugins**.
 
-No npm install is required for the public player. Admin CSS/JS use a PHP minify step (see [Admin assets](#admin-assets-no-npm)).
+WordPress builds the player and admin bundles automatically. See [Asset compilation](#asset-compilation).
 
 ---
 
@@ -75,24 +82,25 @@ The player markup and assets load when the block is present on the page. CSS/JS 
 ### Editor notes
 
 - Block mode is ACF **auto** (preview vs edit via the toolbar)
-- Requires `acf_register_block_type` / ACF Pro-style blocks
 
 ---
 
 ## Player behavior (front end)
 
-| Control | Behavior |
-|--------|----------|
-| Play / pause | Space when the player region is focused |
-| Prev / next | Skip tracks in current order |
-| ±10 / ±30 | Seek within the current track |
-| Shuffle | Randomizes remaining order; keeps current track first when enabled |
-| Repeat | Off → all → one |
-| Speed | 0.5×–2× |
-| Volume / mute | Persists volume in `localStorage` (`rm-audio-pl-vol-1`) |
-| Queue | Drag or Alt+Arrow to reorder play order for this session |
-| Artwork | Opens a lightbox when artwork is set |
-| Download | Shown per track when enabled in ACF |
+| Control       | Behavior                                                           |
+| ------------- | ------------------------------------------------------------------ |
+| Play / pause  | Space when the player region is focused                            |
+| Prev / next   | Skip tracks in current order                                       |
+| ±10 / ±30     | Seek within the current track                                      |
+| Shuffle       | Randomizes remaining order; keeps current track first when enabled |
+| Repeat        | Off → all → one                                                    |
+| Speed         | 0.5×–2×                                                            |
+| Volume / mute | Persists volume in `localStorage` (`rm-audio-pl-vol-1`)            |
+| Queue         | Drag or Alt+Arrow to reorder play order for this session           |
+| Artwork       | Opens a lightbox when artwork is set                               |
+| Download      | Shown per track when enabled in ACF                                |
+
+Disabling downloads hides the download control. Listeners can still save or record the streamed audio.
 
 Accent color inherits theme `--accent` when defined; otherwise a plugin teal fallback.
 
@@ -104,7 +112,7 @@ Accent color inherits theme `--accent` when defined; otherwise a plugin teal fal
 rm-audio-playlist.php          Bootstrap: Config::init, class glob, activate hook
 classes/                       Plugin-wide loaders (use Config)
   class.config.php             Paths, version, textdomain, block category
-  class.assets.php             Build/minify + block handle registration + admin enqueue
+  class.assets.php             Build bundles, register block handles, enqueue admin assets
   class.acf.php                Loads each block's fields.json + acf-json/
   class.block-registration.php Discovers blocks/*, loads block PHP, registers types
 blocks/rm-audio-playlist/      Playlist CPT, admin, and player block
@@ -116,7 +124,7 @@ blocks/rm-audio-playlist/      Playlist CPT, admin, and player block
   classes/                     Playlist PHP (self-instantiate; hooks between classes)
   assets/src/front/            Front player CSS/JS + manifests
   assets/src/admin/            CPT edit-screen CSS/JS + manifests
-  assets/build/                Per-block min bundles (gitignored)
+  assets/build/                Generated per-block bundles (gitignored)
 assets/                        Optional plugin-level assets (same src/build layout)
 ```
 
@@ -140,20 +148,20 @@ Block `Constants` holds field **name/key** strings for PHP callers.
 
 `Block_Registration` constructor loads each block's PHP immediately. On `acf/init` it registers types for folders with `block.json`.
 
-### Assets (no npm)
+### Asset compilation
 
-Plugin `Assets` builds when the environment is **not** `local`. Same layout for plugin root and each block:
+On a normal WordPress request, `Assets` combines CSS and JavaScript in the order listed in each folder’s PHP manifest. This reduces asset requests and keeps installation and deployment free of build tools. The plugin root and each block use the same layout.
 
-- `assets/src/front/{css,js}` → `assets/build/front/{css,js}/front.min.*`
-- `assets/src/admin/{css,js}` → `assets/build/admin/{css,js}/admin.min.*`
+- `assets/src/front/{css,js}` → `assets/build/front/{css,js}/front.bundle.*`
+- `assets/src/admin/{css,js}` → `assets/build/admin/{css,js}/admin.bundle.*`
 
-Order comes from each folder’s `index.php` manifest. On `local`, sources register/enqueue instead of min files.
+WordPress rebuilds a missing bundle or one older than a source file or its `index.php` manifest. It writes the complete bundle beside the destination and then replaces the old file. If the rebuild fails, it loads the ordered sources. A `local` environment always loads the sources directly. Bundle and source URLs use the file modification time for cache busting.
 
 **Plugin-level** (`{plugin}/assets/`): if `src/front` or `src/admin` exist, they enqueue on `wp_enqueue_scripts` / `admin_enqueue_scripts`.
 
 **Block-level** (`blocks/{slug}/assets/`): front handles attach through `block_type_metadata` (load only when the block is present). Block admin bundles enqueue on `{textdomain_as_underscores}_enqueue_admin` with block slug + handle (see `Config::hook()`).
 
-Do not hand-edit `assets/build/` trees. Rebuild on the next request when sources are newer than the build files.
+Edit the source files and manifests under `assets/src/`. The generated files under `assets/build/` can be recreated on the next request.
 
 ---
 
@@ -162,10 +170,10 @@ Do not hand-edit `assets/build/` trees. Rebuild on the next request when sources
 Namespace: `rm-audio-playlist/v1`  
 Permission: user can `edit_post` the playlist.
 
-| Method | Route | Purpose |
-|--------|--------|---------|
-| POST | `/playlists/{id}/clear-tracks` | Remove track rows and delete eligible playlist MP3s |
-| POST | `/playlists/{id}/set-downloadable-all` | Body `{ "downloadable": true\|false }` |
+| Method | Route                                  | Purpose                                             |
+| ------ | -------------------------------------- | --------------------------------------------------- |
+| POST   | `/playlists/{id}/clear-tracks`         | Remove track rows and delete eligible playlist MP3s |
+| POST   | `/playlists/{id}/set-downloadable-all` | Body `{ "downloadable": true\|false }`              |
 
 ---
 
@@ -173,7 +181,7 @@ Permission: user can `edit_post` the playlist.
 
 ### Requirements for contributors
 
-- Local WordPress with ACF
+- Local WordPress with ACF Pro
 - PHP 7.4+
 - No Node toolchain required for the player
 
@@ -185,21 +193,21 @@ Prefer mobile-first CSS, nested `@media` at `768px` / `1024px`, logical properti
 
 ### Changing player JS
 
-Scripts live under `assets/src/front/js/`. They share `window.RmAudioPlaylist`. Each file is an IIFE that reads/writes that namespace. Keep order in that folder’s `index.php` when adding modules.
+Scripts live under `blocks/rm-audio-playlist/assets/src/front/js/`. They share `window.RmAudioPlaylist`. Each file is an IIFE that reads/writes that namespace. Keep order in that folder’s `index.php` when adding modules.
 
-| File | Role |
-|------|------|
-| `00-bootstrap.js` | Namespace + constants |
-| `01-icons-dom.js` | SVG icons, DOM helpers |
-| `01b-utils.js` | Time format, shuffle helper |
-| `02-player-core.js` | `PlayerBlock` constructor, advance guards |
-| `03-player-build.js` | Build player DOM |
-| `05-queue.js` | Queue list / reorder |
-| `06-controls-ui.js` | Button / mode UI |
-| `07-audio-input.js` | Audio events, keyboard, volume, progress |
-| `08-waveform.js` | Analyser + canvas |
-| `09-playback.js` | Load, seek, shuffle/repeat, lightbox, status |
-| `10-init.js` | Boot on `.rm-audio-playlist[data-rm-playlist]` |
+| File                 | Role                                           |
+| -------------------- | ---------------------------------------------- |
+| `00-bootstrap.js`    | Namespace + constants                          |
+| `01-icons-dom.js`    | SVG icons, DOM helpers                         |
+| `01b-utils.js`       | Time format, shuffle helper                    |
+| `02-player-core.js`  | `PlayerBlock` constructor, advance guards      |
+| `03-player-build.js` | Build player DOM                               |
+| `05-queue.js`        | Queue list / reorder                           |
+| `06-controls-ui.js`  | Button / mode UI                               |
+| `07-audio-input.js`  | Audio events, keyboard, volume, progress       |
+| `08-waveform.js`     | Analyser + canvas                              |
+| `09-playback.js`     | Load, seek, shuffle/repeat, lightbox, status   |
+| `10-init.js`         | Boot on `.rm-audio-playlist[data-rm-playlist]` |
 
 ### Git
 
@@ -215,7 +223,7 @@ git push -u origin HEAD
 
 ## Compatibility notes
 
-- **ACF required** for fields and the block. Without ACF, admins with `activate_plugins` see a notice.
+- Use an ACF Pro release compatible with your WordPress and PHP versions.
 - New track uploads through the playlist media modal must contain MP3 audio and pass WordPress upload policy.
 - If WordPress rejects a valid MP3 because PHP Fileinfo misidentifies it, ask your host to update the PHP environment.
 - Upload routing only applies when the request is clearly a playlist asset upload for a playlist CPT the user can edit.
@@ -232,3 +240,5 @@ See repository license file if present; otherwise treat as proprietary unless th
 ## Support / live example
 
 Demo: [rusmiller.com/music](https://rusmiller.com/music/)
+
+<!-- Add a player screenshot here from docs/images/playlist-player.png when available. -->
